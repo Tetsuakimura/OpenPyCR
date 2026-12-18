@@ -26,7 +26,7 @@ Tested environment:
 - Python 3.9.6
 
 ---
-Ce
+
 # OpenPyCR
 A pure-python controller and monitor application for the OpenPCR thermal cycler.
 by Cathal Garvey, copyright 2013, licensed under the GNU Affero GPL v3 or later.
