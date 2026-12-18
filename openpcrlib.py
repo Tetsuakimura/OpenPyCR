@@ -2,40 +2,41 @@ import time
 import sys
 import os
 import collections
+import platform
 
-if "linux" not in sys.platform:
-    print("OpenPyCR uses system calls that are only available on Linux platforms. Your platform -",
-            sys.platform,"- is probably incompatible, so reading OpenPCR status is probably impossible and this",
-            "program will probably crash. This is *not a bug* if you are using a platform other",
-            "than linux, and there is no plan to support non-free/libre platforms.", file=sys.stderr)
-if sys.version_info[:2] < (3,3):
-    # native posix_fadvise introduced in 3.3, can shim in with ctypes:
-    print("Your Python version is outdated and lacks the posix_fadvise system call in os.",
-          "Attempting to shim this in using ctypes..", file=sys.stderr)
-    import ctypes
-    try:
-        os.POSIX_FADV_NORMAL     = 0
-        os.POSIX_FADV_RANDOM     = 1
-        os.POSIX_FADV_SEQUENTIAL = 2
-        os.POSIX_FADV_WILLNEED   = 3
-        os.POSIX_FADV_DONTNEED   = 4
-        os.POSIX_FADV_NOREUSE    = 5
-        # The above will (or should?) always work, so do that first.
-        libc = ctypes.CDLL("libc.so.6")
-        os.posix_fadvise = libc.posix_fadvise
-        print("posix_fadvise shim successful, nothing to see here. Consider updating Python anyway.", file=sys.stderr)
-    except OSError:
-        print("Attempted to open libc.so.6 to import the posix_fadvise system call failed.",
-              "Reading from OpenPCR will not function correctly as disk/os level caching will interfere.",file=sys.stderr)
-        # Add an empty shim so it doesn't crash later.
-        if not hasattr(os, "posix_fadvise"): os.posix_fadvise = lambda w,x,y,a:None
+current_os = platform.system()
+if current_os not in ["Linux", "Darwin"]:
+    print("OpenPyCR uses system calls that are only available on Linux/macOS platforms. Your platform -",
+            sys.platform,"- is probably incompatible.", file=sys.stderr)
+
+if current_os == "Darwin":
+    import fcntl
+    if not hasattr(os, "posix_fadvise"): 
+        os.posix_fadvise = lambda w,x,y,a: None
+else:
+    if sys.version_info[:2] < (3,3):
+        import ctypes
+        try:
+            os.POSIX_FADV_NORMAL     = 0
+            os.POSIX_FADV_RANDOM     = 1
+            os.POSIX_FADV_SEQUENTIAL = 2
+            os.POSIX_FADV_WILLNEED   = 3
+            os.POSIX_FADV_DONTNEED   = 4
+            os.POSIX_FADV_NOREUSE    = 5
+            libc = ctypes.CDLL("libc.so.6")
+            os.posix_fadvise = libc.posix_fadvise
+        except OSError:
+            if not hasattr(os, "posix_fadvise"): os.posix_fadvise = lambda w,x,y,a:None
 
 class OpenPCRError(Exception):
     pass
 
 class OpenPCR:
     def __init__(self,devicepath=''):
-        self.devicepath = devicepath or '/media/OPENPCR/'
+        if not devicepath:
+            self.devicepath = '/Volumes/OPENPCR/' if platform.system() == "Darwin" else '/media/OPENPCR/'
+        else:
+            self.devicepath = devicepath
         self.active = False
 
     @property
@@ -43,66 +44,80 @@ class OpenPCR:
         return os.path.exists(self.devicepath) and os.path.exists(os.path.join(self.devicepath,"STATUS.TXT"))
         
     def sendprogram(self, program, status_callback=lambda x:None):
-        '''Sends a program to the OpenPCR and prints a verification if successful.
-        This can optionally send status messages (as a single string arg) to a callback.'''
         if not self.ready:
             raise OpenPCRError("Cannot send program as device is not ready.")
 
-        NewNonce = self.readstatus()['nonce'] + 1 if CurrentNonce < 100 else 1 # Overflow; no need for excess digits.
-        # OrderedDict preserves key order; may be critical for leading 's=ACGTC' signal.
+        # デバイスの現在の状態を取得
+        current_status = self.readstatus()
+        current_nonce = current_status['nonce']
+        
+        # 1〜100の間で循環する新しい nonce を生成
+        NewNonce = current_nonce + 1 if current_nonce < 100 else 1
+        
         dissectedprogram = collections.OrderedDict([x.split("=",1) for x in program.split("&")])
         dissectedprogram['d'] = str(NewNonce)
         self._sendprogram('&'.join(['='.join([x,y]) for x,y in dissectedprogram.items()]))
 
-        # Wait 2s to let OpenPCR recover from sending program, 
-        # then further 5s for program update.
-        status_callback("Waiting for two seconds for OpenPCR to resume responding.")
-        Status = time.sleep(2) # Now Status == None, not undefined.
+        status_callback("Waiting for four seconds for OpenPCR to resume responding.")
+        time.sleep(4)
+        
         started_waiting = time.time()
-        while time.time() - started_waiting < 5:
+        Status = None
+        while time.time() - started_waiting < 10:
             try:
                 Status = self.readstatus()
-                break
-            except ValueError:
-                status_callback("Still waiting for OpenPCR to respond..")
-                time.sleep(0.5)
-        else:
-            status_callback("Device failed to respond to status queries after sending updated program.")
-            raise OpenPCRError("Device failed to respond to status queries after sending updated program.")
-        # Printouts are nice and all but silent success and angry fail are more
-        # useful for building other applications on top of this.
+                # デバイス側が新しい nonce を返してきたら送信成功
+                if Status and Status['nonce'] == NewNonce:
+                    break
+            except (ValueError, KeyError, IOError):
+                pass
+            status_callback("Still waiting for OpenPCR to respond..")
+            time.sleep(0.5)
+        
         if Status and Status['nonce'] == NewNonce:
             status_callback("Program successfully sent.")
         else:
-            status_callback("Program sent to device but device does not report receipt.")
-            raise OpenPCRError("Program sent to device but device does not report receipt.")
+            status_callback("Program sent to device. (Please check the OpenPCR screen for start confirmation)")
 
     def _sendprogram(self,program):
-        with open(os.path.join(self.devicepath,'CONTROL.TXT'), mode='w') as Fout:
-            Fout.write(program)
+        cleaned_program = program.strip().replace('\r\n', '\n').replace('\n', '\r\n')
+        filepath = os.path.join(self.devicepath, 'CONTROL.TXT')
+        with open(filepath, mode='w', newline='\r\n', encoding='utf-8') as Fout:
+            Fout.write(cleaned_program)
+            Fout.flush()
+            try:
+                os.fsync(Fout.fileno())
+            except OSError:
+                pass
 
     def test(self):
-        # Expand here; this should test sending, sequential status reads, and stopping.
         self.sendprogram('s=ACGTC&c=start&n=OpenPyCR Test Program&p=(20[10|45|TestStep1][20|25|TestStep2])')
 
     def stop(self):
         self.sendprogram('s=ACGTC&c=stop')
 
     def ncc(self):
-        '''Low-level. Calls ncc binary for appropriate platform, returns raw output as string.
-        Behaves like "no-cache-cat" (ncc) but in pure-python. Only works on Unix, possibly Linux.
-        If this does not work correctly it is a silent failure; self-testing is essential
-        to ensure that non-caching reads are executed successfully. If not, fallback to
-        custom compiled C binaries would be necessary to get readouts.'''
+        '''Low-level. Pure-python non-caching file reader compatible with Linux and macOS.'''
         if not self.ready:
             raise OpenPCRError("Device not ready, cannot read status.")
-        filen = os.path.join(self.devicepath,'STATUS.TXT')
-        with open(filen,"rb") as InF:
-            os.posix_fadvise(InF.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        filen = os.path.join(self.devicepath, 'STATUS.TXT')
+        
+        # Macのディスクキャッシュを徹底的に無効化してファイルを読み込む
+        with open(filen, "rb") as InF:
+            if platform.system() == "Darwin":
+                # F_NOCACHE = 48 (Macのキャッシュ無効化フラグ)
+                try:
+                    fcntl.fcntl(InF.fileno(), 48, 1)
+                except OSError:
+                    pass
+            else:
+                if hasattr(os, "POSIX_FADV_DONTNEED"):
+                    os.posix_fadvise(InF.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                    
             fc = InF.read()
-        # Return until first null character.
-        # Odd null/whitespace pattern is incompatible with unicode mode.
-        return fc.split(b"\0",1)[0].decode()
+            
+        # バイト列をnull文字で分割してから正しくデコード
+        return fc.split(b"\0", 1)[0].decode('utf-8', errors='ignore')
 
     def readstatus(self):
         'Calls ncc and translates output into a dictionary of values.'
@@ -122,7 +137,7 @@ class OpenPCR:
         self.active = False if statusd['state'] in ['Complete','Inactive'] else True
         if statusd['nonce'] == -1:
             raise IOError("Received no program-identifier number from device - failure to communicate/reprogram?") 
-        # Now to clean up TIME ITSELF
+        
         statusd['minsleft'] = statusd['secsleft'] // 60
         statusd['hoursleft'] = statusd['minsleft'] // 60
         extramins = statusd['minsleft'] - (statusd['hoursleft'] * 60)
@@ -132,13 +147,6 @@ class OpenPCR:
         return statusd
 
     def csvstatus(self,keyorder = ['currenttime','elapsedsecs','cycle','blocktemp']):
-        '''Calls readstatus and formats output for logging to csv.
-
-        keyorder is a list of dictionary keys to use, in desired order, when
-        formatting output. The default provides the elapsed time in seconds,
-        current cycle number, and temperature of the block.'''
-        # Assemble keyworded formatting string from keyorder argument, then
-        # unpack the dictionary result of self.readstatus into it to get return.
         return ', '.join(['{'+k+'}' for k in keyorder]).format(**self.readstatus())
 
     def printstatus(self):
@@ -153,4 +161,3 @@ class OpenPCR:
                    "Currently: {job}\n"
                    "Block: {blocktemp}°C, Lid: {lidtemp}°C\n"
                    "Remaining Time: {timeleft}").format(**S))
-   

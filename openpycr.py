@@ -3,6 +3,7 @@ import curses
 import time
 import sys
 import argparse
+import platform  # Mac/Linux判定用に追加
 from openpcrlib import OpenPCR
 import PCRCompiler
 
@@ -84,14 +85,17 @@ def pcrcompile(device, args):
     with args.program_file as InF:
         print(PCRCompiler.parse_program(InF.read()))
 
+# --- Mac / Linux に応じてデフォルトのマウントパスを自動判定 ---
+default_mount = "/Volumes/OPENPCR" if platform.system() == "Darwin" else "/media/OPENPCR"
+
 P = argparse.ArgumentParser(
                 description = "OpenPyCR: A pure-python controller and monitor for the OpenPCR Thermal Cycler.",
                 epilog = "by Cathal Garvey, copyright 2013, released as Free Software under the GNU AGPL v3 or later.")
-P.add_argument("-m","--device-mountpoint",default="/media/OPENPCR",type=str,
-                    help="Path of the OpenPCR device. On Debian GNU/Linux (incl. Ubuntu) the default is usually correct.")
+P.add_argument("-m","--device-mountpoint",default=default_mount,type=str,
+                    help="Path of the OpenPCR device. Automatically set for macOS or Linux.")
 Subs = P.add_subparsers(help="Subcommands: Try calling '-h' or '--help' after these to get more specific help, if available.")
 
-P_status = Subs.add_parser('status',help="Print a oen-time status message.")
+P_status = Subs.add_parser('status',help="Print a one-time status message.")
 P_status.set_defaults(function = status)
 
 P_monitor = Subs.add_parser('monitor',help="Open a curses monitor for OpenPCR device.")
