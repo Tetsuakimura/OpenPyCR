@@ -1,3 +1,32 @@
+## macOS support
+
+This fork adds macOS support to OpenPyCR, a pure-Python controller and monitor
+for the OpenPCR thermal cycler.
+
+Original project: https://github.com/silpol/OpenPyCR
+Original author: Cathal Garvey, copyright 2013.
+Licensed under the GNU Affero General Public License v3 or later.
+
+### What was changed for macOS
+
+- Detect macOS (`Darwin`) with the `platform` module.
+- Use `/Volumes/OPENPCR/` as the default device path on macOS
+  (Linux keeps `/media/OPENPCR/`).
+- Provide a fallback for `os.posix_fadvise`, which is not available on macOS,
+  so status reading does not crash.
+- Program sending waits for the device to echo the new nonce, and reports
+  success or asks the user to check the OpenPCR screen.
+
+The macOS modifications were prepared with AI assistance (Gemini) and tested
+on a real OpenPCR device.
+
+Tested environment:
+
+- macOS 27.2.1
+- Python 3.9.6
+
+---
+Ce
 # OpenPyCR
 A pure-python controller and monitor application for the OpenPCR thermal cycler.
 by Cathal Garvey, copyright 2013, licensed under the GNU Affero GPL v3 or later.
