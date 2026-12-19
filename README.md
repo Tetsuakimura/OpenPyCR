@@ -94,6 +94,13 @@ format expected by the device firmware:
 s=ACGTC&l=95&c=start&n=Canonical PCR&p=([60|95|Burn In])(35[20|95|Denature][15|65|Anneal][30|72|Extend])([20|4|Chill])
 
 ## Platform Specificity
+
+> **Update (this fork):** The text below describes the original,
+> Linux-only situation. This fork adds macOS support, including a
+> fallback for `os.posix_fadvise`, and was tested on a real OpenPCR
+> device (macOS 27.2.1, Python 3.9.6). See "macOS support" at the
+> top of this README.
+
 This section is somewhat technical; the TLDR version is "OpenPyCR only works
 on Linux for monitoring but is probably OK for programming OpenPCRs from lesser
 platforms if you know what you're doing".
@@ -147,9 +154,4 @@ Furthermore, outsourcing control to a PC may allow for more interactive or dynam
 programming if feedback is provided to the PC through other means; a turbidity
 meter or spectrometer might read samples and adjust cycling parameters, for example,
 a prospect unlikely to be achievable with the OpenPCR hardware as-is.
-
-> **Update (this fork):** The text below describes the original,
-> Linux-only situation. This fork adds macOS support, including a
-> fallback for `os.posix_fadvise`, and was tested on a real OpenPCR
-> device (macOS 27.2.1, Python 3.9.6). See "macOS support" at the
-> top of this README.
+け
