@@ -147,3 +147,9 @@ Furthermore, outsourcing control to a PC may allow for more interactive or dynam
 programming if feedback is provided to the PC through other means; a turbidity
 meter or spectrometer might read samples and adjust cycling parameters, for example,
 a prospect unlikely to be achievable with the OpenPCR hardware as-is.
+
+> **Update (this fork):** The text below describes the original,
+> Linux-only situation. This fork adds macOS support, including a
+> fallback for `os.posix_fadvise`, and was tested on a real OpenPCR
+> device (macOS 27.2.1, Python 3.9.6). See "macOS support" at the
+> top of this README.
